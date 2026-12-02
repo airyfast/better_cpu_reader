@@ -102,9 +102,31 @@ class CpuDataProvider constructor() {
      * Shell temperature is what typically drives thermal throttling for
      * long-running heavy workloads. It is read from the sysfs thermal zone
      * whose `type` identifies a skin/shell/surface sensor (e.g. `skin`,
-     * `shell`, `surface`). Returns -1.0 if no such zone is available.
+     * `shell`, `surface`), falling back to Samsung's board AP thermistor
+     * (`/sys/class/sec/sec-ap-thermistor/temperature`, in tenths of a degree
+     * Celsius) on Galaxy devices that do not expose a skin thermal zone.
+     * Returns -1.0 if no such sensor is available.
      */
-    fun getShellTemperature(): Double = readThermalZone(SHELL_THERMAL_TYPE_REGEX) ?: -1.0
+    fun getShellTemperature(): Double =
+        readThermalZone(SHELL_THERMAL_TYPE_REGEX)
+            ?: readSamsungThermistor(SAMSUNG_AP_THERMISTOR_PATH)
+            ?: -1.0
+
+    /**
+     * Reads a Samsung `/sys/class/sec/sec-*-thermistor/temperature` node,
+     * which reports temperature in tenths of a degree Celsius (decidegrees).
+     * Returns null if the file does not exist or cannot be read.
+     */
+    private fun readSamsungThermistor(path: String): Double? {
+        val file = File(path)
+        if (!file.exists()) return null
+        return try {
+            RandomAccessFile(file, "r").use { it.readLine()?.trim()?.toDouble()?.div(10.0) }
+        } catch (e: Exception) {
+            Timber.e(e)
+            null
+        }
+    }
 
     /**
      * Reads the temperature (in degrees Celsius) of the first thermal zone
@@ -156,5 +178,8 @@ class CpuDataProvider constructor() {
         // Common shell/skin/surface thermal-zone type names across vendors.
         private val SHELL_THERMAL_TYPE_REGEX =
             Regex("(?i)\\bskin\\b|\\bshell\\b|\\bsurface\\b|\\bsoc_skin\\b|\\bpanel\\b")
+        // Samsung Galaxy board AP thermistor (reports decidegrees Celsius).
+        private const val SAMSUNG_AP_THERMISTOR_PATH =
+            "/sys/class/sec/sec-ap-thermistor/temperature"
     }
 }
